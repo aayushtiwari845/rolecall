@@ -152,7 +152,7 @@ def rediscover(session: Session, limit: int = 150) -> dict:
 
 
 def health(session: Session, now: datetime | None = None) -> dict:
-    """Is the index alive? Used by /api/health and the admin dashboard."""
+    """Is the index alive? Used by /api/health/index and the rolecall health command."""
     now = now or datetime.now(UTC)
     last_ok = session.scalar(select(func.max(IngestRun.finished_at)).where(IngestRun.ok))
     open_jobs = session.scalar(
