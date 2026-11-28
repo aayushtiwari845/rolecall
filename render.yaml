@@ -1,0 +1,45 @@
+# Render Blueprint for the API (free plan): Render -> New -> Blueprint -> this repo.
+# The database is Neon, the web app Vercel, and crawling runs on GitHub Actions; see
+# docs/deploy.md ("Free, no card").
+services:
+  - type: web
+    name: rolecall-api
+    runtime: docker
+    plan: free
+    region: singapore # closest Render region to India
+    rootDir: backend # only backend changes redeploy the API
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass # deploy a commit only after CI passes on it
+    envVars:
+      - key: ENV
+        value: production
+      # Neon connection string, pasted as given (postgresql://...?sslmode=require).
+      - key: DATABASE_URL
+        sync: false
+      # The Vercel address, e.g. https://rolecall-xyz.vercel.app
+      - key: WEB_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      # JSON list, e.g. ["you@gmail.com"]
+      - key: ADMIN_EMAILS
+        sync: false
+      # Free instances have 512 MB: one process, no cross-encoder (the released search
+      # config does not use it), and fewer malloc arenas to keep memory flat.
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: RERANK_ENABLED
+        value: "false"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      # Optional: free LLM keys for the assistant and AI fit checks.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
