@@ -2,7 +2,71 @@
 
 Two options. Both cost nothing to run.
 
-## Option A: Oracle Cloud Always Free VM + Vercel (recommended)
+## Option A: free, no card (Vercel + Render + Neon + GitHub Actions)
+
+Four free services, none of which asks for a card or can bill you:
+
+| Piece | Where | Free limits that matter |
+|---|---|---|
+| Web app | Vercel (Hobby) | plenty for this |
+| API | Render (free web service) | 512 MB RAM, 0.1 CPU, sleeps after 15 min idle (~1 min to wake), 750 h/month |
+| Database | Neon (Free) | 1 GB storage, 100 compute-hours/month, pauses after 5 min idle, never bills overages |
+| Crawling, embeddings, upkeep | GitHub Actions | free for public repositories |
+
+The API is configured to fit 512 MB: one process, the cross-encoder off (the released
+search config doesn't use it), and bulk embedding done in GitHub Actions, never on
+Render. `/api/health` doesn't touch the database, so Render's health checks and uptime
+monitors don't keep Neon awake and burn its compute hours.
+
+Do these in order:
+
+1. **Neon** (neon.com, sign in with GitHub): create a project named `rolecall`, region
+   **AWS Asia Pacific (Singapore)**. In the project's compute settings, set the size to
+   a fixed **0.25 CU** so background jobs can't burn the monthly hours faster. Copy the
+   **direct** (not pooled) connection string, `postgresql://...?sslmode=require`.
+2. **GitHub** (this repo → Settings → Secrets and variables → Actions):
+   - Secrets → New: `DATABASE_URL` = the Neon string (optionally `GROQ_API_KEY`,
+     `GEMINI_API_KEY`).
+   - Variables → New: `INGEST_ON_ACTIONS` = `true`.
+   - Actions → **Ingest** → Run workflow. The first run creates the tables, crawls every
+     board and embeds every role (30–60 minutes); after that it runs every 4 hours.
+   - Actions → **Maintenance** → Run workflow, to publish the eval results to `/evals`.
+     It then runs daily (pruning, weekly board discovery, a health check that emails you
+     through GitHub if crawling stalls).
+3. **Vercel** (vercel.com, sign in with GitHub): Add New → Project → this repo, **Root
+   Directory `web`**, Deploy. Note the address, e.g. `https://rolecall-xyz.vercel.app`.
+4. **Render** (render.com, sign in with GitHub): New → **Blueprint** → this repo. It reads
+   [`render.yaml`](../render.yaml) and asks for:
+   - `DATABASE_URL`: the Neon string,
+   - `WEB_URL`: the Vercel address,
+   - `ADMIN_EMAILS`: `["you@gmail.com"]`,
+   - Google and LLM keys: leave blank for now.
+
+   `JWT_SECRET` is generated for you. The API comes up at
+   `https://rolecall-api.onrender.com` (or similar). Later commits redeploy it only after
+   CI passes.
+5. **Back on Vercel**: Settings → Environment Variables → `API_URL` = the Render address,
+   then Deployments → Redeploy. The site is now live.
+6. **Google sign-in**: Google Cloud Console → APIs & Services → OAuth consent screen
+   (External, then Publish; email and profile scopes need no review) → Credentials →
+   Create OAuth client ID (Web application), authorised redirect URI
+   `https://rolecall-xyz.vercel.app/api/auth/google/callback`. Put the client id and
+   secret into the Render service's Environment tab; it redeploys.
+
+Things to know:
+
+- **Cold starts.** After 15 idle minutes the API sleeps and the next visit waits about a
+  minute. An uptime monitor (UptimeRobot, free) on `/api/health` every 5 minutes keeps it
+  awake; one service always on fits in Render's 750 free hours. Point a second monitor at
+  `/api/health/index` no more often than hourly, because it does query the database.
+- **Scheduled workflows sleep too.** GitHub disables schedules in a public repository
+  after 60 days without commits. It emails you first; re-enable them in the Actions tab,
+  or merge a Dependabot update now and then.
+- **Storage.** Neon's 1 GB holds the index comfortably; the daily prune keeps it from
+  growing (closed roles go after 180 days, their vectors after 30).
+- **Daily email digests** need the always-on worker, so they only run on Option B.
+
+## Option B: Oracle Cloud Always Free VM + Vercel
 
 Oracle's Always Free tier includes Ampere A1 (ARM) capacity of **2 OCPUs and 12 GB of
 RAM in total** (Oracle cut this from 4 OCPUs / 24 GB in August 2026). That is enough for
@@ -58,17 +122,6 @@ localhost `WEB_URL`. Backups: the `backup` service writes a `pg_dump` per weekda
 `infra/backups/` (copy them off the VM; see "Keeping it running" below). If
 Let's Encrypt ever refuses a certificate for the shared sslip.io domain, use a free
 DuckDNS subdomain as `API_DOMAIN` instead.
-
-## Option B: no card at all
-
-- **Database**: Neon free tier (Postgres with pgvector, 0.5 GB). Run
-  `uv run alembic upgrade head` against it once.
-- **API**: Render, Koyeb or Hugging Face Spaces free tier using `backend/Dockerfile`
-  (cold starts after idle; the embedding model is baked into the image).
-- **Ingestion**: GitHub Actions. Set the repo secret `DATABASE_URL` (plus LLM keys) and
-  the repository variable `INGEST_ON_ACTIONS=true`; `.github/workflows/ingest.yml` then
-  crawls, embeds and enriches every 4 hours on free runners.
-- **Web**: Vercel as above.
 
 ## Free LLM keys
 

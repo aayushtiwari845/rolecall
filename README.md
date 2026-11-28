@@ -214,10 +214,11 @@ Tests: `uv run pytest` (unit tests plus end-to-end API tests against Postgres),
 
 ## Deploy for free
 
-See [docs/deploy.md](docs/deploy.md): Next.js on Vercel's free tier; API, worker and
-Postgres on an Oracle Cloud Always Free VM with Docker Compose and Caddy (automatic TLS).
-A card-free alternative runs the API on a free PaaS with Neon Postgres and does ingestion
-on scheduled GitHub Actions.
+No card needed: the web app on Vercel, the API on Render (a [`render.yaml`](render.yaml)
+Blueprint), Postgres + pgvector on Neon, and crawling, embedding and upkeep on scheduled
+GitHub Actions. Or everything on one Oracle Cloud Always Free VM with Docker Compose and
+Caddy ([`infra/bootstrap.sh`](infra/bootstrap.sh)). Steps for both:
+[docs/deploy.md](docs/deploy.md).
 
 ## Repository layout
 
