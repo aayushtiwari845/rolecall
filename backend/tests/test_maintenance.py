@@ -94,7 +94,10 @@ def test_discovery_targets_aggregator_only_and_broken_companies(db_url):
         res = add_discovered(
             s,
             [
-                {"name": "mt-hn-only", "sources": [{"kind": "greenhouse", "key": "mt-hn", "jobs": 4}]},
+                {
+                    "name": "mt-hn-only",
+                    "sources": [{"kind": "greenhouse", "key": "mt-hn", "jobs": 4}],
+                },
                 {"name": "mt-broken", "sources": []},
             ],
             NOW,
@@ -118,3 +121,23 @@ def test_health_flags_a_stalled_crawl(db_url):
         assert health(s, now=NOW)["hours_since_crawl"] == 2.0
         stalled = health(s, now=NOW + timedelta(days=3))
         assert not stalled["ok"] and "no successful crawl in the last day" in stalled["problems"]
+
+
+def test_committed_eval_results_publish_once(db_url):
+    from sqlalchemy import func
+
+    from app.db import session_scope
+    from app.evals.run import publish_results
+    from app.models import EvalRun
+
+    with session_scope() as s:
+        s.execute(delete(EvalRun))
+        s.commit()
+        first = publish_results(s)
+        assert first > 0
+        assert publish_results(s) == 0  # idempotent
+        suites = set(s.scalars(select(EvalRun.suite).distinct()))
+        assert {"recsys", "extraction"} <= suites
+        assert s.scalar(select(func.count()).select_from(EvalRun)) == first
+        s.execute(delete(EvalRun))
+        s.commit()

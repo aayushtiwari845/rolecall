@@ -83,3 +83,15 @@ def test_production_refuses_the_default_session_secret(monkeypatch):
         Settings(_env_file=None)
     monkeypatch.setenv("JWT_SECRET", "x" * 48)
     assert Settings(_env_file=None).env == "production"
+
+
+def test_hosted_postgres_urls_use_psycopg3():
+    from app.config import Settings
+
+    neon = "postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
+    assert Settings(_env_file=None, database_url=neon).database_url.startswith(
+        "postgresql+psycopg://u:p@ep-x"
+    )
+    assert Settings(_env_file=None, database_url="postgres://u:p@h/db").database_url == (
+        "postgresql+psycopg://u:p@h/db"
+    )
