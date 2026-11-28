@@ -64,6 +64,45 @@ def run_suite(suite: str, use_llm: bool = True, **kw) -> dict:
     return res
 
 
+PUBLISHED_SUITES = ("recsys", "retrieval", "recommendation", "extraction", "agent")
+
+
+def publish_results(session) -> int:
+    """Load the committed results (evals/results/<suite>.json) into the database so a
+    fresh deployment's /evals page shows them. Each file is published once, dated when
+    it actually ran."""
+    from sqlalchemy import select
+
+    added = 0
+    for suite in PUBLISHED_SUITES:
+        path = RESULTS / f"{suite}.json"
+        if not path.exists():
+            continue
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        run_at = datetime.fromisoformat(doc["run_at"])
+        stamp = {"git_sha": doc.get("git_sha"), "run_at": doc["run_at"], "published": True}
+        seen = session.scalar(
+            select(EvalRun.id).where(
+                EvalRun.suite == suite, EvalRun.config["run_at"].astext == doc["run_at"]
+            )
+        )
+        if seen:
+            continue
+        for variant, metrics in doc["results"].items():
+            session.add(
+                EvalRun(
+                    suite=suite,
+                    variant=variant,
+                    metrics=metrics,
+                    config=stamp,
+                    created_at=run_at,
+                )
+            )
+            added += 1
+    session.commit()
+    return added
+
+
 def _recsys(session) -> dict:
     """Judged feed evaluation, hand-set v1 vs the released config, on both held-out sets:
     the test personas (informed earlier ship decisions) and the fresh personas (judged
