@@ -1,7 +1,8 @@
-# Card-free hosting option: run ingestion, embeddings and LLM enrichment on GitHub's
-# free runners against a hosted Postgres (e.g. Neon free tier with pgvector).
-# Not needed when the worker container runs on a VM. Set the DATABASE_URL secret
-# (and optionally GROQ_API_KEY / GEMINI_API_KEY) and enable the schedule.
+# Card-free hosting: crawl, embed and LLM-enrich on GitHub's free runners against a
+# hosted Postgres (Neon). Not needed when the worker container runs on a VM. Set the
+# DATABASE_URL secret (optionally GROQ_API_KEY / GEMINI_API_KEY) and the repository
+# variable INGEST_ON_ACTIONS=true. The first run on an empty database crawls every
+# board and embeds every role, so it gets a longer timeout.
 name: Ingest
 
 on:
@@ -17,7 +18,7 @@ jobs:
   ingest:
     if: ${{ vars.INGEST_ON_ACTIONS == 'true' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: backend
@@ -25,7 +26,6 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      ENV: production
       MODEL_CACHE_DIR: /tmp/models
     steps:
       - uses: actions/checkout@v7
