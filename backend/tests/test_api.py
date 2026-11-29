@@ -274,3 +274,26 @@ def test_narrow_preferences_are_relaxed_and_labelled(seeded):
     assert all(
         any(w.startswith("Outside your preferences") for w in it["warnings"]) for it in items
     )
+
+
+def test_feed_is_not_empty_before_roles_are_embedded(seeded):
+    """Right after a crawl the roles have no embeddings yet; a user with a resume still
+    gets keyword matches and fresh roles instead of an empty board."""
+    c = seeded
+    with session_scope() as s:
+        s.execute(text("update jobs set embedding = null, embedded_hash = null"))
+    c.post("/api/auth/dev-login", json={"email": "early@example.com"})
+    r = c.post(
+        "/api/resumes",
+        files={"file": ("cv.pdf", _pdf_with_text(RESUME), "application/pdf")},
+        data={"label": "SWE"},
+    )
+    assert r.status_code == 200, r.text
+    prefs = c.get("/api/preferences").json()
+    prefs.update(seniorities=["intern", "new_grad"], cities=["Bengaluru"], remote_india=True)
+    c.put("/api/preferences", json=prefs)
+    body = c.post("/api/feed", json={}).json()
+    assert body["has_profile"] is True
+    titles = [j["title"] for j in body["items"]]
+    assert titles, "no embeddings must not mean an empty feed"
+    assert "Senior Staff Engineer" not in titles
