@@ -125,73 +125,17 @@ def upsert_jobs(session: Session, source: CompanySource, result: FetchResult) ->
         )
     }
     was_open = sum(1 for j in existing.values() if j.status == "open")
+    # The same posting may exist from an older source row. Look all of them up in one
+    # query: a query per new role (plus the autoflush it triggers) costs two network
+    # round trips each, which against a remote database is most of a crawl.
+    elsewhere = _by_global_key(session, [r for r in result.jobs if r.source_job_id not in existing])
+    added: dict[tuple[str, str], Job] = {}
 
-    for raw in result.jobs:
-        if not raw.title or not raw.url:
-            continue
-        seen_ids.add(raw.source_job_id)
-        content_hash = sha(raw.title, raw.description_text, raw.location_raw)
-        job = existing.get(raw.source_job_id)
-        if job is not None:
-            job.last_seen_at = now
-            job.missed_runs = 0
-            if job.status != "open":
-                job.status, job.closed_at = "open", None
-            if job.content_hash == content_hash and job.enrichment_version >= RULES_VERSION:
-                continue
-        e = enrich(raw)
-        if not e.is_tech:
-            if job is None:
-                stats.skipped_non_tech += 1
-            else:
-                job.is_tech = False
-            continue
-        if job is None:
-            # Same posting id may exist from an older source row; fall back to global key.
-            job = session.scalar(
-                select(Job).where(
-                    Job.source_kind == raw.source_kind, Job.source_job_id == raw.source_job_id
-                )
-            )
-        is_new = job is None
-        # Resolve the company before touching the Job so autoflush never sees a half-built row.
-        company_id = source.company_id or _company_for(session, raw.company_name, company_cache)
-        if is_new:
-            job = Job(
-                source_kind=raw.source_kind, source_job_id=raw.source_job_id, first_seen_at=now
-            )
-        job.source_id = source.id
-        job.company_id = company_id
-        job.company_name = (source.company.name if source.company else raw.company_name)[:200]
-        job.title = raw.title[:400]
-        job.url = raw.url
-        job.apply_url = raw.apply_url
-        job.location_raw = raw.location_raw
-        job.department = (raw.department or "")[:300] or None
-        job.description_text = raw.description_text[:60000]
-        job.posted_at = raw.posted_at or job.posted_at or now
-        job.last_seen_at = now
-        job.status, job.closed_at, job.missed_runs = "open", None, 0
-        job.content_hash = content_hash
-        job.dedupe_key = dedupe_key(raw, e.cities, e.countries)
-        job.is_tech = e.is_tech
-        job.seniority = e.seniority
-        job.role_family = e.role_family
-        job.employment_type = e.employment_type
-        job.remote_type = e.remote_type
-        job.cities = e.cities
-        job.countries = e.countries
-        job.skills = e.skills
-        job.min_yoe, job.max_yoe = e.min_yoe, e.max_yoe
-        job.salary_min, job.salary_max = e.salary_min, e.salary_max
-        job.salary_currency, job.salary_period = e.salary_currency, e.salary_period
-        job.enrichment_version = RULES_VERSION
-        job.enriched_by = "rules"
-        if is_new:
-            session.add(job)
-            stats.created += 1
-        else:
-            stats.updated += 1
+    with session.no_autoflush:
+        for raw in result.jobs:
+            _upsert_one(session, source, raw, now, existing, elsewhere, added, company_cache, stats)
+            if raw.title and raw.url:
+                seen_ids.add(raw.source_job_id)
 
     session.flush()
     if result.complete:
@@ -209,6 +153,93 @@ def upsert_jobs(session: Session, source: CompanySource, result: FetchResult) ->
         else:
             stats.closed += _close_missing(session, source, seen_ids, now)
     return stats
+
+
+def _by_global_key(session: Session, raws: list[RawJob]) -> dict[tuple[str, str], Job]:
+    out: dict[tuple[str, str], Job] = {}
+    by_kind: dict[str, list[str]] = {}
+    for r in raws:
+        by_kind.setdefault(r.source_kind, []).append(r.source_job_id)
+    for kind, ids in by_kind.items():
+        for i in range(0, len(ids), 1000):
+            for j in session.scalars(
+                select(Job).where(Job.source_kind == kind, Job.source_job_id.in_(ids[i : i + 1000]))
+            ):
+                out[(j.source_kind, j.source_job_id)] = j
+    return out
+
+
+def _upsert_one(
+    session: Session,
+    source: CompanySource,
+    raw: RawJob,
+    now: datetime,
+    existing: dict[str, Job],
+    elsewhere: dict[tuple[str, str], Job],
+    added: dict[tuple[str, str], Job],
+    company_cache: dict[str, int],
+    stats: RunStats,
+) -> None:
+    if not raw.title or not raw.url:
+        return
+    content_hash = sha(raw.title, raw.description_text, raw.location_raw)
+    job = existing.get(raw.source_job_id)
+    if job is not None:
+        job.last_seen_at = now
+        job.missed_runs = 0
+        if job.status != "open":
+            job.status, job.closed_at = "open", None
+        if job.content_hash == content_hash and job.enrichment_version >= RULES_VERSION:
+            return
+    e = enrich(raw)
+    if not e.is_tech:
+        if job is None:
+            stats.skipped_non_tech += 1
+        else:
+            job.is_tech = False
+        return
+    key = (raw.source_kind, raw.source_job_id)
+    if job is None:
+        # Listed twice in one fetch, or kept from an older source row.
+        job = added.get(key) or elsewhere.get(key)
+    is_new = job is None
+    # Resolve the company before touching the Job so autoflush never sees a half-built row.
+    company_id = source.company_id or _company_for(session, raw.company_name, company_cache)
+    if is_new:
+        job = Job(source_kind=raw.source_kind, source_job_id=raw.source_job_id, first_seen_at=now)
+    job.source_id = source.id
+    job.company_id = company_id
+    job.company_name = (source.company.name if source.company else raw.company_name)[:200]
+    job.title = raw.title[:400]
+    job.url = raw.url
+    job.apply_url = raw.apply_url
+    job.location_raw = raw.location_raw
+    job.department = (raw.department or "")[:300] or None
+    job.description_text = raw.description_text[:60000]
+    job.posted_at = raw.posted_at or job.posted_at or now
+    job.last_seen_at = now
+    job.status, job.closed_at, job.missed_runs = "open", None, 0
+    job.content_hash = content_hash
+    job.dedupe_key = dedupe_key(raw, e.cities, e.countries)
+    job.is_tech = e.is_tech
+    job.seniority = e.seniority
+    job.role_family = e.role_family
+    job.employment_type = e.employment_type
+    job.remote_type = e.remote_type
+    job.cities = e.cities
+    job.countries = e.countries
+    job.skills = e.skills
+    job.min_yoe, job.max_yoe = e.min_yoe, e.max_yoe
+    job.salary_min, job.salary_max = e.salary_min, e.salary_max
+    job.salary_currency, job.salary_period = e.salary_currency, e.salary_period
+    job.enrichment_version = RULES_VERSION
+    job.enriched_by = "rules"
+    if is_new:
+        session.add(job)
+        added[key] = job
+        stats.created += 1
+    else:
+        stats.updated += 1
 
 
 def suspicious_drop(was_open: int, listed: int) -> bool:
