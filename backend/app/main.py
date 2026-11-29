@@ -65,12 +65,9 @@ for r in (
 
 @app.get("/api/health")
 def health():
-    from sqlalchemy import text
-
-    from app.db import session_scope
-
-    with session_scope() as s:
-        s.execute(text("select 1"))
+    """Liveness only. Hosts and uptime monitors poll this every few seconds or minutes;
+    touching the database here would keep a serverless Postgres (Neon) from ever
+    scaling to zero and burn its free compute hours. /api/health/index checks the data."""
     return {"ok": True}
 
 
