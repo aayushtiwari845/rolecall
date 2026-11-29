@@ -63,7 +63,7 @@ for r in (
     app.include_router(r)
 
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])  # uptime monitors send HEAD
 def health():
     """Liveness only. Hosts and uptime monitors poll this every few seconds or minutes;
     touching the database here would keep a serverless Postgres (Neon) from ever
@@ -71,7 +71,7 @@ def health():
     return {"ok": True}
 
 
-@app.get("/api/health/index")
+@app.api_route("/api/health/index", methods=["GET", "HEAD"])
 def index_health():
     """Is crawling working? 503 when not, so a free uptime monitor can alert on it."""
     from fastapi.responses import JSONResponse
