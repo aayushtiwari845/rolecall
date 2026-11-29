@@ -141,3 +141,29 @@ def test_committed_eval_results_publish_once(db_url):
         assert s.scalar(select(func.count()).select_from(EvalRun)) == first
         s.execute(delete(EvalRun))
         s.commit()
+
+
+def test_embed_pending_writes_vectors_in_bulk_once(db_url, monkeypatch):
+    import numpy as np
+
+    from app.db import session_scope
+    from app.enrich import embed
+    from app.models import Job
+    from tests.conftest import fake_vec
+
+    monkeypatch.setattr(
+        embed, "embed_passages", lambda texts: np.stack([fake_vec(t) for t in texts])
+    )
+    with session_scope() as s:
+        _clean(s)
+        jobs = [_job(content_hash=f"h{i}", title=f"Data Engineer {i}") for i in range(5)]
+        jobs.append(_job(status="closed", closed_at=NOW))  # closed roles are not embedded
+        s.add_all(jobs)
+        s.commit()
+        assert embed.embed_pending(s, batch=2) >= 5
+        rows = s.scalars(
+            select(Job).where(Job.source_job_id.like("mt-%"), Job.status == "open")
+        ).all()
+        assert all(r.embedding is not None and r.embedded_hash == r.content_hash for r in rows)
+        assert embed.embed_pending(s) == 0  # nothing left to do
+        _clean(s)
