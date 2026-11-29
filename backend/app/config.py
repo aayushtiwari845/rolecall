@@ -49,9 +49,11 @@ class Settings(BaseSettings):
     # provider -> {"fast": model, "smart": model}. Override with LLM_MODELS='{"groq": {...}}'
     llm_models: dict[str, dict[str, str]] = Field(
         default_factory=lambda: {
-            "groq": {"fast": "llama-3.1-8b-instant", "smart": "llama-3.3-70b-versatile"},
-            "gemini": {"fast": "gemini-2.5-flash-lite", "smart": "gemini-2.5-flash"},
-            "cerebras": {"fast": "llama3.1-8b", "smart": "llama-3.3-70b"},
+            # Groq retired its free Llama models in Aug 2026 and Gemini 2.5 Flash shuts
+            # down Dec 2026. If these go too, the router finds a served replacement.
+            "groq": {"fast": "openai/gpt-oss-20b", "smart": "openai/gpt-oss-120b"},
+            "gemini": {"fast": "gemini-2.5-flash-lite", "smart": "gemini-3.8-flash"},
+            "cerebras": {"fast": "gpt-oss-120b", "smart": "gpt-oss-120b"},
             "openrouter": {
                 "fast": "meta-llama/llama-3.3-70b-instruct:free",
                 "smart": "meta-llama/llama-3.3-70b-instruct:free",
