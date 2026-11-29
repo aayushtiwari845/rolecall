@@ -95,3 +95,25 @@ def test_hosted_postgres_urls_use_psycopg3():
     assert Settings(_env_file=None, database_url="postgres://u:p@h/db").database_url == (
         "postgresql+psycopg://u:p@h/db"
     )
+
+
+def test_duplicate_and_moved_postings_are_reused_not_reinserted(db_url):
+    from app.db import session_scope
+    from app.models import CompanySource, Job
+
+    with session_scope() as s:
+        s.execute(delete(Job).where(Job.source_job_id.like("pipe-%")))
+        old = CompanySource(kind="greenhouse", key="acme-old-board")
+        new = CompanySource(kind="greenhouse", key="acme-new-board")
+        s.add_all([old, new])
+        s.flush()
+        upsert_jobs(s, old, FetchResult(jobs=_jobs(3), complete=True))
+        s.flush()
+        # The company moved boards, and one posting is listed twice in the same fetch.
+        listing = _jobs(3) + _jobs(1)
+        st = upsert_jobs(s, new, FetchResult(jobs=listing, complete=True))
+        s.flush()
+        rows = s.scalars(select(Job).where(Job.source_job_id.like("pipe-%"))).all()
+        assert len(rows) == 3 and {r.source_id for r in rows} == {new.id}
+        assert st.created == 0
+        s.rollback()
