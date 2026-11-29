@@ -86,7 +86,7 @@ def _retrieve(
     if user.qvec is None and not lex:
         return _fresh_candidates(session, filters, w.k_dense, exclude)
     try:
-        return hybrid(
+        cands = hybrid(
             session,
             qvec=user.qvec,
             lex_query=lex,
@@ -104,6 +104,41 @@ def _retrieve(
         session.rollback()
         log.warning("hybrid retrieval failed; falling back to fresh roles", exc_info=True)
         return _fresh_candidates(session, filters, w.k_dense, exclude)
+    if len(cands) < w.min_results and mode == "hybrid":
+        # Dense retrieval only sees embedded roles. Right after a crawl (or if embedding
+        # falls behind) that can be few or none, so top up with keyword matches and then
+        # the newest roles rather than show an empty board.
+        cands = _top_up(session, cands, lex, filters, w, exclude)
+    return cands
+
+
+def _top_up(
+    session: Session,
+    cands: list[Candidate],
+    lex: str,
+    filters: JobFilters,
+    w: Weights,
+    exclude,
+) -> list[Candidate]:
+    seen = {c.job_id for c in cands}
+    extra: list[Candidate] = []
+    if lex and not w.k_lex:
+        extra += hybrid(
+            session,
+            qvec=None,
+            lex_query=lex,
+            filters=filters,
+            k_lex=150,
+            exclude=exclude,
+            mode="lexical",
+        )
+    if len(cands) + len(extra) < w.min_results:
+        extra += _fresh_candidates(session, filters, w.k_dense, exclude)
+    for c in extra:
+        if c.job_id not in seen:
+            seen.add(c.job_id)
+            cands.append(c)
+    return cands
 
 
 def recommend(
