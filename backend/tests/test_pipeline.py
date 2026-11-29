@@ -117,3 +117,13 @@ def test_duplicate_and_moved_postings_are_reused_not_reinserted(db_url):
         assert len(rows) == 3 and {r.source_id for r in rows} == {new.id}
         assert st.created == 0
         s.rollback()
+
+
+def test_health_answers_head_for_uptime_monitors():
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    c = TestClient(app)
+    assert c.head("/api/health").status_code == 200
+    assert c.get("/api/health").json() == {"ok": True}
