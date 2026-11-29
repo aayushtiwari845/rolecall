@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from pydantic import BaseModel
 
@@ -74,3 +76,69 @@ def test_model_retired_needs_a_gone_message():
     assert model_retired(400, "This model is deprecated")
     assert not model_retired(400, "max_tokens must be positive")
     assert not model_retired(500, "model not found")
+
+
+def test_a_bare_404_counts_as_retired():
+    from app.llm.router import model_retired
+
+    assert model_retired(404, "Error code: 404")
+
+
+def test_pick_replacement_prefers_known_names_then_newest_flash():
+    from app.llm.router import pick_replacement
+
+    groq = ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "whisper-large-v3"]
+    assert (
+        pick_replacement("groq", "smart", groq, "llama-3.3-70b-versatile") == "openai/gpt-oss-120b"
+    )
+    gemini = [
+        "models/gemini-4.1-flash",
+        "models/gemini-4.1-flash-lite",
+        "models/gemini-4.2-flash-preview",
+        "models/gemini-4.1-flash-image",
+        "models/text-embedding-005",
+    ]
+    assert pick_replacement("gemini", "smart", gemini, "gemini-2.5-flash") == "gemini-4.1-flash"
+    assert pick_replacement("gemini", "fast", gemini, "x") == "gemini-4.1-flash-lite"
+    assert pick_replacement("groq", "smart", ["whisper-large-v3"], "x") is None
+
+
+def test_a_retired_model_is_swapped_for_a_served_one():
+    import httpx
+    import openai
+
+    from app.llm.router import LLMRouter, Provider
+    from tests.fakes import ScriptedClient
+
+    req = httpx.Request("POST", "https://x/chat/completions")
+    gone = openai.NotFoundError(
+        "Error code: 404", response=httpx.Response(404, request=req), body=None
+    )
+    client = ScriptedClient([gone, "hello", "again"])
+    client.models = SimpleNamespace(
+        list=lambda: [
+            SimpleNamespace(id="models/gemini-3.5-flash-lite"),
+            SimpleNamespace(id="models/gemini-3.8-flash"),
+        ]
+    )
+    p = Provider("gemini", client, {"fast": "gemini-2.5-flash-lite", "smart": "gemini-2.5-flash"})
+    router = LLMRouter(providers=[p], record=False)
+    res = router.chat([{"role": "user", "content": "hi"}], tier="smart")
+    assert res.content == "hello" and res.model == "gemini-3.8-flash"
+    assert [r["model"] for r in client.requests] == ["gemini-2.5-flash", "gemini-3.8-flash"]
+    # the swap sticks for later calls
+    assert (
+        router.chat([{"role": "user", "content": "hi"}], tier="smart").model == "gemini-3.8-flash"
+    )
+
+
+def test_gpt_oss_gets_low_reasoning_effort():
+    from app.llm.router import LLMRouter, Provider
+    from tests.fakes import ScriptedClient
+
+    client = ScriptedClient(["ok"])
+    router = LLMRouter(
+        providers=[Provider("groq", client, {"fast": "openai/gpt-oss-20b"})], record=False
+    )
+    router.chat([{"role": "user", "content": "hi"}])
+    assert client.requests[0]["reasoning_effort"] == "low"

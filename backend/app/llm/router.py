@@ -62,11 +62,54 @@ class LLMResult:
         return msg
 
 
+# Free tiers retire model names every few months. When the configured one is gone, the
+# router asks the provider which models it serves and takes the first of these it finds,
+# so a retirement costs one failed call instead of a dead assistant.
+PREFERRED: dict[str, dict[str, list[str]]] = {
+    "groq": {
+        "smart": ["openai/gpt-oss-120b", "qwen/qwen3.6-27b", "llama-3.3-70b-versatile"],
+        "fast": ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "llama-3.1-8b-instant"],
+    },
+    "gemini": {
+        "smart": ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-2.5-flash"],
+        "fast": ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3.8-flash"],
+    },
+    "cerebras": {
+        "smart": ["gpt-oss-120b", "llama-3.3-70b"],
+        "fast": ["gpt-oss-120b", "llama3.1-8b"],
+    },
+}
+# Plain Gemini Flash models, e.g. gemini-3.8-flash or gemini-3.5-flash-lite (not previews,
+# image, audio or live variants), for when none of the preferred names is served any more.
+_GEMINI_FLASH = re.compile(r"^gemini-(\d+(?:\.\d+)?)-flash(-lite)?$")
+
+
 @dataclass
 class Provider:
     name: str
     client: Any
     models: dict[str, str]
+    prefer: dict[str, list[str]] = field(default_factory=dict)
+
+
+def pick_replacement(provider: str, tier: str, served: list[str], gone: str) -> str | None:
+    """The best model this provider still serves for a tier, or None."""
+    ids = [m.removeprefix("models/") for m in served]
+    available = set(ids) - {gone}
+    for name in PREFERRED.get(provider, {}).get(tier, []):
+        if name in available:
+            return name
+    if provider == "gemini":
+        flashes = []
+        for m in available:
+            if hit := _GEMINI_FLASH.match(m):
+                lite = bool(hit.group(2))
+                # fast prefers the lite model of a generation, smart the full one
+                fits = lite if tier == "fast" else not lite
+                flashes.append((fits, float(hit.group(1)), m))
+        if flashes:
+            return max(flashes)[2]
+    return None
 
 
 class LLMRouter:
@@ -108,8 +151,29 @@ class LLMRouter:
                 )
             else:
                 continue
-            out.append(Provider(name, client, models))
+            out.append(Provider(name, client, dict(models), PREFERRED.get(name, {})))
         return out
+
+    def _replace_model(self, p: Provider, tier: str, gone: str) -> str | None:
+        """Swap a retired model for one the provider still serves, for this process."""
+        try:
+            served = [m.id for m in p.client.models.list()]
+        except Exception as e:  # noqa: BLE001 - listing is best effort
+            log.warning("could not list %s models: %s", p.name, e)
+            return None
+        new = pick_replacement(p.name, tier, served, gone)
+        if new:
+            log.warning(
+                "%s no longer serves %r; using %r instead (set LLM_MODELS to pin a model)",
+                p.name,
+                gone,
+                new,
+            )
+            for t, m in p.models.items():
+                if m == gone:
+                    p.models[t] = new
+            p.models[tier] = new
+        return new
 
     # ------------------------------------------------------------ public API
     @property
@@ -159,7 +223,10 @@ class LLMRouter:
                 return LLMResult(**{**hit, "cached": True})
 
         errors = []
-        for p in self.providers:
+        queue = list(self.providers)
+        swapped: set[str] = set()
+        while queue:
+            p = queue.pop(0)
             if self._cooldown.get(p.name, 0) > time.monotonic():
                 continue
             model = p.models.get(tier) or p.models.get("fast")
@@ -169,6 +236,9 @@ class LLMRouter:
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
+            if "gpt-oss" in model:
+                # reasoning models spend max_tokens on thinking too; keep that short
+                kwargs["reasoning_effort"] = "low"
             if tools:
                 kwargs["tools"] = tools
                 kwargs["tool_choice"] = "auto"
@@ -206,8 +276,13 @@ class LLMRouter:
                 if e.status_code in (401, 403):
                     self._cooldown[p.name] = time.monotonic() + 3600
                 elif model_retired(e.status_code, str(e)):
-                    # Free tiers retire model names often; stop paying the round trip on
-                    # every call and say exactly what to change.
+                    # Free tiers retire model names often. Move to a model the provider
+                    # still serves and try again; failing that, stop paying the round
+                    # trip on every call and say exactly what to change.
+                    if p.name not in swapped and self._replace_model(p, tier, model):
+                        swapped.add(p.name)
+                        queue.insert(0, p)
+                        continue
                     self._cooldown[p.name] = time.monotonic() + 6 * 3600
                     log.warning(
                         "%s no longer serves %r; set LLM_MODELS to a current model. "
@@ -375,7 +450,8 @@ _RETIRED = re.compile(
 
 def model_retired(status: int, message: str) -> bool:
     """A provider saying this model name is gone (as opposed to a bad request)."""
-    return status in (400, 404, 410) and bool(_RETIRED.search(message))
+    # A 404 from the chat endpoint can only mean the model; Gemini sends it with no text.
+    return status in (404, 410) or (status == 400 and bool(_RETIRED.search(message)))
 
 
 def parse_json(text: str) -> Any:
