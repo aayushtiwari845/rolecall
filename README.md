@@ -1,5 +1,7 @@
 # Rolecall
 
+**Live: [rolecall-gamma.vercel.app](https://rolecall-gamma.vercel.app)** · [public evals](https://rolecall-gamma.vercel.app/evals)
+
 [![CI](https://github.com/aayushtiwari845/rolecall/actions/workflows/ci.yml/badge.svg)](https://github.com/aayushtiwari845/rolecall/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
@@ -8,7 +10,7 @@
 <p align="center">
   <img src="docs/media/demo.gif" alt="Rolecall demo: landing page, a scorecard ranked against a resume with reasons, plain-language search, the application tracker and the public evals page" width="900">
   <br>
-  <sub><a href="docs/media/demo.mp4">Full-quality MP4</a> · recorded on the live local index</sub>
+  <sub><a href="docs/media/demo.mp4">Full-quality MP4</a> · recorded on a local copy of the index</sub>
 </p>
 
 **Fresh tech roles, called out for you.** Rolecall crawls thousands of job postings every
