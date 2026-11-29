@@ -70,8 +70,8 @@ export default function EvalsPage() {
       <main className="mx-auto max-w-[1240px] px-4 pb-24 pt-8 md:px-6">
         <h1 className="score text-[3.5rem] font-extrabold uppercase leading-[0.9] md:text-[5rem]">How good is it?</h1>
         <p className="mt-5 max-w-[64ch] text-lg text-ink-2">
-          Every number below is produced by the system testing itself against its own live index. The best value in each column is
-          marked. Runs are repeatable from the repository with one command.
+          Every number below is produced by the system testing itself against a snapshot of its own index, on the date shown. The
+          best value in each column is marked. Runs are repeatable from the repository with one command.
         </p>
         {isLoading ? (
           <Spinner className="mt-10" />
