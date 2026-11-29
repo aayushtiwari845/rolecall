@@ -98,6 +98,13 @@ def metrics(_: User = Depends(admin_user), db: Session = Depends(get_db)):
         .where(LLMCall.created_at >= d7)
         .group_by(LLMCall.provider, LLMCall.purpose)
     ).all()
+    # The provider's own words are the fastest way to tell a bad key from a retired model.
+    llm_errors = db.execute(
+        select(LLMCall.provider, LLMCall.model, LLMCall.error, LLMCall.created_at)
+        .where(LLMCall.ok.is_(False), LLMCall.created_at >= d7)
+        .order_by(LLMCall.created_at.desc())
+        .limit(10)
+    ).all()
 
     return {
         "index": {
@@ -155,5 +162,9 @@ def metrics(_: User = Depends(admin_user), db: Session = Depends(get_db)):
                 "cache_hits": int(ch or 0),
             }
             for p, pu, n, ok, t, lat, ch in llm
+        ],
+        "llm_errors": [
+            {"provider": p, "model": m, "error": (e or "")[:300], "at": at.isoformat()}
+            for p, m, e, at in llm_errors
         ],
     }
