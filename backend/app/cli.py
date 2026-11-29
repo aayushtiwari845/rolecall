@@ -382,6 +382,16 @@ def train_ranker() -> None:
         typer.echo(json.dumps(train(s), indent=2))
 
 
+@app.command("publish-evals")
+def publish_evals() -> None:
+    """Load the committed eval results into the database for the public /evals page."""
+    from app.db import session_scope
+    from app.evals.run import publish_results
+
+    with session_scope() as s:
+        typer.echo(f"published {publish_results(s)} eval rows")
+
+
 @app.command("eval-report")
 def eval_report() -> None:
     """Render the latest eval results (evals/results/*.json) into docs/evals.md."""
