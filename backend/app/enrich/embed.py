@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -90,12 +90,26 @@ def job_text(job: Job) -> str:
     return "\n".join(b for b in bits if b)
 
 
-def embed_pending(session: Session, batch: int = 64, max_jobs: int | None = None) -> int:
-    """Embed open tech jobs whose content changed since they were last embedded."""
+def embed_pending(session: Session, batch: int = 256, max_jobs: int | None = None) -> int:
+    """Embed open tech jobs whose content changed since they were last embedded.
+
+    Reads only what job_text uses and writes each batch with one bulk UPDATE: against a
+    database in another region, a round trip per row made this take most of an hour.
+    """
     done = 0
     while True:
         q = (
-            select(Job)
+            select(
+                Job.id,
+                Job.title,
+                Job.company_name,
+                Job.role_family,
+                Job.seniority,
+                Job.skills,
+                Job.summary,
+                func.left(Job.description_text, 1800).label("description_text"),
+                Job.content_hash,
+            )
             .where(
                 Job.status == "open",
                 Job.is_tech.is_(True),
@@ -103,15 +117,19 @@ def embed_pending(session: Session, batch: int = 64, max_jobs: int | None = None
             )
             .limit(batch)
         )
-        jobs = list(session.scalars(q))
-        if not jobs:
+        rows = session.execute(q).all()
+        if not rows:
             break
-        vecs = embed_passages([job_text(j) for j in jobs])
-        for j, v in zip(jobs, vecs, strict=True):
-            j.embedding = v.tolist()
-            j.embedded_hash = j.content_hash
+        vecs = embed_passages([job_text(r) for r in rows])
+        session.execute(
+            update(Job),
+            [
+                {"id": r.id, "embedding": v.tolist(), "embedded_hash": r.content_hash}
+                for r, v in zip(rows, vecs, strict=True)
+            ],
+        )
         session.commit()
-        done += len(jobs)
+        done += len(rows)
         log.info("embedded %d jobs", done)
         if max_jobs and done >= max_jobs:
             break
