@@ -22,7 +22,9 @@ def test_query_places_become_filters(query, expected):
     assert got == expected
 
 
-@pytest.mark.parametrize("query", ["distributed systems engineer", "go developer", "sre kubernetes"])
+@pytest.mark.parametrize(
+    "query", ["distributed systems engineer", "go developer", "sre kubernetes"]
+)
 def test_queries_without_places_are_untouched(query):
     assert query_location(query, JobFilters()) is None
 
