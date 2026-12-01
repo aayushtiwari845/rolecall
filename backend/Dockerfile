@@ -1,6 +1,6 @@
 # One image for the API and the worker (different commands). Works on x86 and ARM
 # (Oracle Cloud Ampere free tier).
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
